@@ -6,3 +6,4 @@ node_modules/
 *.sqlite
 uploads/
 .env
+server.log

@@ -6,7 +6,24 @@ android {
         applicationId 'com.ayapps.filemanager'
         minSdk 24
         targetSdk 34
-        versionCode 2
-        versionName '1.1'
+        versionCode 3
+        versionName '1.2'
+    }
+    signingConfigs {
+        fm {
+            if (System.getenv('KS_PATH')) {
+                storeFile file(System.getenv('KS_PATH'))
+                storePassword System.getenv('KS_PASS')
+                keyAlias 'fm'
+                keyPassword System.getenv('KS_PASS')
+            }
+        }
+    }
+    buildTypes {
+        debug {
+            if (System.getenv('KS_PATH')) {
+                signingConfig signingConfigs.fm
+            }
+        }
     }
 }

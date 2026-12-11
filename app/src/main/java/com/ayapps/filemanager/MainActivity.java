@@ -113,6 +113,87 @@ public class MainActivity extends Activity {
         }
     }
 
+    WebView printWeb;
+
+    boolean special(String action, final File f, final String nm, final String mime) {
+        if ("useas".equals(action)) {
+            final Uri u = uriFor(f);
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    Intent i = new Intent(Intent.ACTION_ATTACH_DATA);
+                    i.setDataAndType(u, mime);
+                    i.setClipData(ClipData.newRawUri("", u));
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    try {
+                        startActivity(Intent.createChooser(i, "Use as"));
+                    } catch (Exception e) {
+                        Toast.makeText(MainActivity.this, "Hakuna programu ya Use as", Toast.LENGTH_LONG).show();
+                    }
+                }
+            });
+            return true;
+        }
+        if ("ringtone".equals(action)) {
+            setRingtone(f, nm, mime);
+            return true;
+        }
+        if ("print".equals(action)) {
+            final Uri u = uriFor(f);
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    try {
+                        final boolean[] done = new boolean[] { false };
+                        printWeb = new WebView(MainActivity.this);
+                        printWeb.getSettings().setAllowContentAccess(true);
+                        printWeb.setWebViewClient(new WebViewClient() {
+                            @Override
+                            public void onPageFinished(WebView v, String url) {
+                                if (done[0]) return;
+                                done[0] = true;
+                                android.print.PrintManager pm = (android.print.PrintManager) getSystemService(Context.PRINT_SERVICE);
+                                pm.print(nm, v.createPrintDocumentAdapter(nm), null);
+                            }
+                        });
+                        printWeb.loadUrl(u.toString());
+                    } catch (Exception e) {
+                        Toast.makeText(MainActivity.this, "Imeshindwa kuchapisha", Toast.LENGTH_LONG).show();
+                    }
+                }
+            });
+            return true;
+        }
+        return false;
+    }
+
+    void setRingtone(File f, String nm, String mime) {
+        try {
+            if (Build.VERSION.SDK_INT < 29) {
+                say("Ringtone inahitaji Android 10 au zaidi");
+                return;
+            }
+            if (!android.provider.Settings.System.canWrite(this)) {
+                say("Washa ruhusa ya Modify system settings, kisha jaribu tena");
+                Intent i = new Intent(android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:" + getPackageName()));
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(i);
+                return;
+            }
+            ContentValues v = new ContentValues();
+            v.put(MediaStore.MediaColumns.DISPLAY_NAME, nm);
+            v.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+            v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_RINGTONES);
+            v.put(MediaStore.Audio.Media.IS_RINGTONE, 1);
+            Uri u = getContentResolver().insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, v);
+            OutputStream o = getContentResolver().openOutputStream(u);
+            copy(f, o);
+            o.close();
+            android.media.RingtoneManager.setActualDefaultRingtoneUri(this, android.media.RingtoneManager.TYPE_RINGTONE, u);
+            say("Imewekwa kama ringtone");
+        } catch (Exception e) {
+            say("Imeshindwa kuweka ringtone");
+        }
+    }
+
     class Bridge {
         @JavascriptInterface
         public void setVolume(float v) {
@@ -184,6 +265,7 @@ public class MainActivity extends Activity {
             final String mime = curMime;
             final String nm = curName;
             if (f == null || !f.exists()) return;
+            if (special(action, f, nm, mime)) return;
             if ("save".equals(action)) {
                 saveToDownloads(f, nm, mime);
             } else if ("stage".equals(action)) {

@@ -1,0 +1,401 @@
+
+<!DOCTYPE html>
+<html lang="sw">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>File Manager</title>
+<style>
+body{font-family:sans-serif;margin:0;padding:12px;background:#f4f4f4}
+input,button{font-size:16px;padding:8px;margin:3px 0}
+input{width:100%;box-sizing:border-box}
+.row{background:#fff;padding:12px;margin:6px 0;border-radius:6px;display:flex;gap:6px;align-items:center}
+.row span{flex:1;word-break:break-all}
+</style>
+<link rel="stylesheet" href="/theme.css">
+<script src="/theme.js"></script>
+<link rel="stylesheet" href="/look.css"></head>
+<body>
+<div id="login">
+  <h2>File Manager</h2>
+  <input id="email" placeholder="Email">
+  <input id="password" type="password" placeholder="Password">
+  <button onclick="login()">Ingia</button>
+  <button onclick="register()">Jisajili</button>
+  <p id="msg"></p>
+</div>
+<div id="app" style="display:none">
+  <button onclick="logout()">Toka</button>
+  <button onclick="newFolder()">+ Folda</button>
+  <a href="/trash.html"><button type="button">Recycle Bin</button></a>
+  <a href="/settings.html"><button type="button">Settings</button></a>
+  <a href="/safe.html"><button type="button">Safe Folder</button></a>
+  <input id="file" type="file" multiple onchange="upload()">
+  <input id="q" placeholder="Tafuta faili..." oninput="search()">
+  <div id="suggest"></div>
+  <p id="path"></p>
+  <div id="list"></div>
+<div id="viewer" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.9);z-index:10;text-align:center;overflow:auto" onclick="closeViewer()"><img id="viewimg" style="max-width:100%;max-height:90vh;margin-top:5vh"></div>
+</div>
+<p style="font-size:13px;margin-top:24px"><a href="/privacy.html">Sera ya Faragha</a> · <a href="/terms.html">Masharti ya Matumizi</a> · <a href="#" id="langlink" onclick="toggleLang();return false">English</a></p>
+<script>
+let token = localStorage.getItem("token");
+let stack = [{ id: null, name: "Mwanzo" }];
+const $ = (id) => document.getElementById(id);
+
+function api(path, opts = {}) {
+  opts.headers = Object.assign({ Authorization: "Bearer " + token }, opts.headers || {});
+  return fetch("/api/v1" + path, opts);
+}
+async function authCall(kind) {
+  const r = await fetch("/api/v1/auth/" + kind, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: $("email").value, password: $("password").value }),
+  });
+  return r.json();
+}
+ async function login() {
+  const d = await authCall("login");
+  if (d.token) {
+    token = d.token;
+    localStorage.setItem("token", token);
+    start();
+  } else {
+    $("msg").textContent = d.error;
+  }
+}
+async function register() {
+  const d = await authCall("register");
+  $("msg").textContent = d.error || "Umesajiliwa, sasa bonyeza Ingia";
+}
+function logout() {
+  localStorage.removeItem("token");
+  location.reload();
+}
+function start() {
+  location.href = "/home.html";
+  return;
+  $("login").style.display = "none";
+  $("app").style.display = "block";
+  load();
+}
+async function deleteFolder(f) {
+  if (!confirm("Una uhakika unataka kufuta folda " + f.name + " pamoja na VITU VYOTE ndani yake?")) return;
+
+  try {
+    const r = await api("/folders/" + f.id, {
+      method: "DELETE"
+    });
+
+    const d = await r.json();
+
+    if (!r.ok) {
+      alert("Kosa: " + (d.error || r.status));
+      return;
+    }
+
+    alert("Folda imefutwa!");
+    load();
+
+  } catch (error) {
+    alert("Hitilafu: " + error.message);
+  }
+}
+async function load() {
+  const cur = stack[stack.length - 1];
+  $("path").textContent = stack.map((s) => s.name).join(" / ");
+  const fr = await api("/folders" + (cur.id ? "?parent=" + cur.id : ""));
+  if (fr.status === 401) return logout();
+  const folders = await fr.json();
+  const files = await (await api("/files" + (cur.id ? "?folder=" + cur.id : ""))).json();
+  render(folders, files);
+}
+function row(text, onclick) {
+  const d = document.createElement("div");
+  d.className = "row";
+  d.textContent = text;
+  d.onclick = onclick;
+  return d;
+}
+function fileRow(f) {
+  const d = document.createElement("div");
+  d.className = "row";
+  const s = document.createElement("span");
+  s.textContent = "📄 " + f.name + " (" + f.size_bytes + " B)";
+  const dl = document.createElement("button");
+  dl.textContent = "Pakua";
+  dl.onclick = () => download(f);
+  const rm = document.createElement("button");
+  rm.textContent = "Futa";
+  rm.onclick = () => remove(f);
+  const ren = document.createElement("button");
+  ren.textContent = "Jina";
+  ren.onclick = () => renameItem("files", f);
+  d.append(s);
+  if (canPreview(f)) d.append(previewButton(f));
+  d.append(dl, ren, rm);
+  return d;
+}
+function render(folders, files) {
+  const list = $("list");
+  list.innerHTML = "";
+  if (stack.length > 1) {
+    list.appendChild(row("⬆️ Rudi nyuma", () => { stack.pop(); load(); }));
+  }
+ folders.forEach((f) => {
+  const d = document.createElement("div");
+  d.className = "row";
+
+  const open = document.createElement("span");
+  open.textContent = "📁 " + f.name;
+  open.onclick = () => {
+    stack.push({ id: f.id, name: f.name });
+    load();
+  };
+
+  const del = document.createElement("button");
+  del.textContent = "Futa";
+ del.onclick = () => {
+  deleteFolder(f);
+};
+
+  const ren = document.createElement("button");
+  ren.textContent = "Jina";
+  ren.onclick = () => renameItem("folders", f);
+  d.append(open, ren, del);
+  list.appendChild(d);
+});
+  files.forEach((f) => list.appendChild(fileRow(f)));
+  if (!folders.length && !files.length) {
+    list.appendChild(document.createTextNode("Hakuna kitu hapa"));
+  }
+}
+async function download(f) {
+  const r = await api("/files/" + f.id + "/download");
+  const b = await r.blob();
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(b);
+  a.download = f.name;
+  a.click();
+}
+async function remove(f) {
+  if (!confirm("Futa " + f.name + "?")) return;
+  await api("/files/" + f.id, { method: "DELETE" });
+  load();
+}
+async function newFolder() {
+  const name = prompt("Jina la folda:");
+  if (!name) return;
+  const cur = stack[stack.length - 1];
+  await api("/folders", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: name, parent_id: cur.id }),
+  });
+  load();
+}
+async function search() {
+  const q = $("q").value.trim();
+  if (!q) return load();
+  const files = await (await api("/files/search?q=" + encodeURIComponent(q))).json();
+  render([], files);
+}
+token = token || "x"; start();
+const SH_KEY = "searchHistory";
+function getHistory() {
+  try {
+    return JSON.parse(localStorage.getItem(SH_KEY)) || [];
+  } catch {
+    return [];
+  }
+}
+function saveSearch(q) {
+  q = q.trim();
+  if (q.length < 2) return;
+  const h = getHistory().filter((x) => x.toLowerCase() !== q.toLowerCase());
+  h.unshift(q);
+  localStorage.setItem(SH_KEY, JSON.stringify(h.slice(0, 10)));
+}
+function showSuggestions() {
+  const box = document.getElementById("suggest");
+  if (!box) return;
+  box.innerHTML = "";
+  if (localStorage.getItem("hideSuggestions") === "1") return;
+  const typed = document.getElementById("q").value.trim().toLowerCase();
+  const items = getHistory()
+    .filter((x) => x.toLowerCase().includes(typed) && x.toLowerCase() !== typed)
+    .slice(0, 5);
+  items.forEach((x) => {
+    const d = document.createElement("div");
+    d.className = "row";
+    d.textContent = "🕘 " + x;
+    d.onclick = () => {
+      document.getElementById("q").value = x;
+      saveSearch(x);
+      box.innerHTML = "";
+      search();
+    };
+    box.appendChild(d);
+  });
+}
+const searchBox = document.getElementById("q");
+if (searchBox) {
+  searchBox.addEventListener("focus", showSuggestions);
+  searchBox.addEventListener("input", showSuggestions);
+  searchBox.addEventListener("change", () => saveSearch(searchBox.value));
+  searchBox.addEventListener("blur", () => {
+    setTimeout(() => {
+      const b = document.getElementById("suggest");
+      if (b) b.innerHTML = "";
+    }, 250);
+  });
+}
+if (localStorage.getItem("lang") === "en") {
+  document.querySelectorAll('a[href="/privacy.html"]').forEach((a) => {
+    a.href = "/privacy-en.html";
+  });
+  document.querySelectorAll('a[href="/terms.html"]').forEach((a) => {
+    a.href = "/terms-en.html";
+  });
+}
+const LANG = localStorage.getItem("lang") || "sw";
+const EN = [
+  [/^Una uhakika unataka kufuta folda ([\s\S]*) pamoja na VITU VYOTE ndani yake\?$/, "Are you sure you want to delete folder $1 and EVERYTHING inside it?"],
+  [/^Una uhakika unataka kufuta folda ([\s\S]*)\?$/, "Are you sure you want to delete folder $1?"],
+  [/^Kosa kwenye ([\s\S]*) \(hali (\d+)\)\. Faili kubwa kuliko MB 20 hazikubaliwi\.$/, "Error with $1 (status $2). Files larger than 20 MB are not accepted."],
+  [/^Futa ([\s\S]*)\?$/, "Delete $1?"],
+  [/^Folda imefutwa!$/, "Folder deleted!"],
+  [/^Jina la folda:$/, "Folder name:"],
+  [/^Jina jipya:$/, "New name:"],
+  [/^Ingia$/, "Log in"],
+  [/^Jisajili$/, "Register"],
+  [/^Toka$/, "Log out"],
+  [/^\+ Folda$/, "+ Folder"],
+  [/^Pakua$/, "Download"],
+  [/^Jina$/, "Rename"],
+  [/^Futa$/, "Delete"],
+  [/^Ona$/, "View"],
+  [/^(\S+) Rudi nyuma$/, "$1 Back"],
+  [/^Hakuna kitu hapa$/, "Nothing here"],
+  [/^Mwanzo/, "Home"],
+  [/^Sera ya Faragha$/, "Privacy Policy"],
+  [/^Masharti ya Matumizi$/, "Terms of Use"],
+  [/^Tafuta faili\.\.\.$/, "Search files..."],
+  [/^Umesajiliwa, sasa bonyeza Ingia$/, "Registered. Now press Log in."],
+  [/^Email au password si sahihi$/, "Wrong email or password"],
+  [/^Email tayari imetumika$/, "Email already in use"],
+  [/^Email na password \(angalau herufi 6\) zinahitajika$/, "Email and password (at least 6 characters) are required"],
+  [/^Folda haipatikani$/, "Folder not found"],
+  [/^Folda mama haipatikani$/, "Parent folder not found"],
+  [/^Faili halipatikani$/, "File not found"],
+  [/^Jina jipya linahitajika$/, "A new name is required"],
+  [/^Jina la folda linahitajika$/, "A folder name is required"],
+  [/^Faili linahitajika$/, "A file is required"],
+  [/^Andika neno la kutafuta$/, "Type a search word"],
+  [/^Token si sahihi au haipo$/, "Invalid or missing token"],
+  [/^Hitilafu ya seva$/, "Server error"],
+];
+function tr(s) {
+  if (LANG !== "en" || typeof s !== "string") return s;
+  const m = s.match(/^kosa: ([\s\S]*)$/i);
+  if (m) return "Error: " + tr(m[1]);
+  for (const [re, out] of EN) {
+    if (re.test(s)) return s.replace(re, out);
+  }
+  return s;
+}
+const _alert = window.alert.bind(window);
+window.alert = (m) => _alert(tr(m));
+const _confirm = window.confirm.bind(window);
+window.confirm = (m) => _confirm(tr(m));
+const _prompt = window.prompt.bind(window);
+window.prompt = (m, d) => _prompt(tr(m), d);
+function trDom(root) {
+  if (LANG !== "en") return;
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let n;
+  while ((n = w.nextNode())) {
+    if (n.parentNode.nodeName === "SCRIPT") continue;
+    const t = n.nodeValue.trim();
+    if (!t) continue;
+    const o = tr(t);
+    if (o !== t) n.nodeValue = n.nodeValue.replace(t, () => o);
+  }
+  root.querySelectorAll("[placeholder]").forEach((el) => {
+    el.placeholder = tr(el.placeholder);
+  });
+}
+function toggleLang() {
+  localStorage.setItem("lang", LANG === "en" ? "sw" : "en");
+  location.reload();
+}
+document.documentElement.lang = LANG;
+const langLink = document.getElementById("langlink");
+if (langLink) langLink.textContent = LANG === "en" ? "Kiswahili" : "English";
+if (LANG === "en") {
+  trDom(document.body);
+  new MutationObserver(() => trDom(document.body)).observe(document.body, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+  });
+}
+function canPreview(f) {
+  const t = String(f.mime_type);
+  return t.startsWith("image/") && !t.includes("heic");
+}
+function previewButton(f) {
+  const b = document.createElement("button");
+  b.textContent = "Ona";
+  b.onclick = () => preview(f);
+  return b;
+}
+async function preview(f) {
+  const r = await api("/files/" + f.id + "/download");
+  if (!r.ok) {
+    alert("Kosa: " + r.status);
+    return;
+  }
+  const b = await r.blob();
+  $("viewimg").src = URL.createObjectURL(b);
+  $("viewer").style.display = "block";
+}
+function closeViewer() {
+  $("viewer").style.display = "none";
+  $("viewimg").src = "";
+}
+async function upload() {
+  const input = $("file");
+  if (!input.files.length) return;
+  const cur = stack[stack.length - 1];
+  for (const file of input.files) {
+    const fd = new FormData();
+    fd.append("file", file);
+    if (cur.id !== null) fd.append("folder_id", cur.id);
+    const r = await api("/files/upload", { method: "POST", body: fd });
+    if (!r.ok) {
+      alert("Kosa kwenye " + file.name + " (hali " + r.status + "). Faili kubwa kuliko MB 20 hazikubaliwi.");
+    }
+  }
+  input.value = "";
+  load();
+}
+async function renameItem(kind, item) {
+  const name = prompt("Jina jipya:", item.name);
+  if (name === null || name.trim() === "") return;
+  const r = await api("/" + kind + "/" + item.id, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: name.trim() }),
+  });
+  if (!r.ok) {
+    const d = await r.json();
+    alert("Kosa: " + (d.error || r.status));
+    return;
+  }
+  load();
+}
+</script>
+</body>
+</html>

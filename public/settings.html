@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="sw">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings</title>
+<style>
+body{font-family:sans-serif;margin:0;padding:12px;background:#f4f4f4}
+button{font-size:16px;padding:8px;margin:3px 3px 3px 0}
+.card{background:#fff;padding:12px;margin:10px 0;border-radius:6px}
+.card h3{margin:0 0 8px 0;font-size:16px}
+button.on{font-weight:bold;border:2px solid #333}
+a.link{display:block;padding:8px 0}
+</style>
+<link rel="stylesheet" href="/theme.css">
+<script src="/theme.js"></script><script src="/icons.js"></script><script src="/apk.js"></script>
+<script src="/pattern.js"></script>
+<link rel="stylesheet" href="/look.css"></head>
+<body>
+<p><a href="/home.html#menu" id="back"></a></p>
+<h2>Settings</h2>
+<div class="card"><h3 id="hLang"></h3><div id="langBtns"></div></div>
+<div class="card"><h3 id="hTheme"></h3><div id="themeBtns"></div></div>
+<div class="card"><h3 id="hSearch"></h3><div id="searchBtns"></div></div>
+<div class="card"><h3 id="hSafe"></h3><div id="safeBox"></div><div id="safeHideBox"></div></div>
+<div class="card">
+  <h3 id="hAbout"></h3>
+  <a class="link" id="lPrivacy" href="/privacy.html"></a>
+  <a class="link" id="lTerms" href="/terms.html"></a>
+</div>
+<script>
+const LANG = localStorage.getItem("lang") === "en" ? "en" : "sw";
+const T = {
+  sw: { back: "← Rudi", lang: "Lugha", theme: "Mwonekano", light: "Mwanga", dark: "Giza", system: "Mfumo", about: "Kuhusu File", privacy: "Sera ya Faragha", terms: "Masharti ya Matumizi" },
+  en: { back: "← Back", lang: "Language", theme: "Theme", light: "Light", dark: "Dark", system: "System", about: "About File", privacy: "Privacy Policy", terms: "Terms of Use" },
+}[LANG];
+const $ = (id) => document.getElementById(id);
+document.documentElement.lang = LANG;
+$("back").textContent = T.back;
+$("hLang").textContent = T.lang;
+$("hTheme").textContent = T.theme;
+$("hAbout").textContent = T.about;
+$("lPrivacy").textContent = T.privacy;
+$("lTerms").textContent = T.terms;
+if (LANG === "en") {
+  $("lPrivacy").href = "/privacy-en.html";
+  $("lTerms").href = "/terms-en.html";
+}
+function makeBtn(text, active, onclick) {
+  const b = document.createElement("button");
+  b.textContent = text;
+  b.className = active ? "on" : "";
+  b.onclick = onclick;
+  return b;
+}
+function renderLang() {
+  const box = $("langBtns");
+  box.innerHTML = "";
+  [["sw", "Kiswahili"], ["en", "English"]].forEach(([code, label]) => {
+    box.appendChild(makeBtn(label, code === LANG, () => {
+      localStorage.setItem("lang", code);
+      location.reload();
+    }));
+  });
+}
+function renderTheme() {
+  const cur = localStorage.getItem("theme") || "system";
+  const box = $("themeBtns");
+  box.innerHTML = "";
+  [["light", T.light], ["dark", T.dark], ["system", T.system]].forEach(([code, label]) => {
+    box.appendChild(makeBtn(label, code === cur, () => {
+      localStorage.setItem("theme", code);
+      applyTheme();
+      renderTheme();
+    }));
+  });
+}
+renderLang();
+renderTheme();
+const TS = {
+  sw: { search: "Utafutaji", clear: "Futa historia ya utafutaji", cleared: "Historia imefutwa", sugOn: "Mapendekezo: Yanaonekana", sugOff: "Mapendekezo: Yamefichwa" },
+  en: { search: "Search", clear: "Clear search history", cleared: "Search history cleared", sugOn: "Suggestions: Shown", sugOff: "Suggestions: Hidden" },
+}[LANG];
+$("hSearch").textContent = TS.search;
+function renderSearch() {
+  const box = $("searchBtns");
+  box.innerHTML = "";
+  const clear = document.createElement("button");
+  clear.textContent = TS.clear;
+  clear.onclick = () => {
+    localStorage.removeItem("searchHistory");
+    alert(TS.cleared);
+  };
+  const hidden = localStorage.getItem("hideSuggestions") === "1";
+  const tog = document.createElement("button");
+  tog.textContent = hidden ? TS.sugOff : TS.sugOn;
+  tog.onclick = () => {
+    if (hidden) localStorage.removeItem("hideSuggestions");
+    else localStorage.setItem("hideSuggestions", "1");
+    renderSearch();
+  };
+  box.append(clear, tog);
+}
+renderSearch();
+const SS = {
+  sw: {
+    safe: "Safe Folder", change: "Change lock", reset: "Reset safe folder",
+    notSet: "Safe Folder haijawekwa bado.", openIt: "Iweke sasa",
+    curPin: "Weka PIN ya sasa", curPattern: "Chora mchoro wa sasa", next: "Endelea",
+    chooseNew: "Chagua kufuli jipya:", pin: "PIN ya namba", pattern: "Mchoro",
+    newPin: "PIN mpya (tarakimu 4 hadi 6)", confirmPin: "Rudia PIN mpya", save: "Hifadhi",
+    pinRule: "PIN iwe tarakimu 4 hadi 6", pinMismatch: "PIN hazilingani",
+    drawNew: "Chora mchoro mpya (nukta 4 au zaidi)", drawAgain: "Chora tena kuthibitisha",
+    patternShort: "Unganisha nukta 4 au zaidi", patternMismatch: "Michoro haifanani. Jaribu tena",
+    wrong: "Kufuli si sahihi. Majaribio yaliyobaki: %d", blocked: "Majaribio mengi. Subiri sekunde %d",
+    changed: "Kufuli limebadilishwa",
+    warn: "Onyo: hii itafuta faili ZOTE ndani ya Safe Folder na kuondoa kufuli. Haiwezi kurudishwa.",
+    pass: "Nenosiri la akaunti yako", confirmReset: "Futa kila kitu ndani ya Safe Folder na uanze upya?",
+    doneReset: "Safe Folder imewekwa upya. Ifungue tena ili uweke kufuli jipya.", cancel: "Ghairi",
+  },
+  en: {
+    safe: "Safe Folder", change: "Change lock", reset: "Reset safe folder",
+    notSet: "Safe Folder is not set up yet.", openIt: "Set it up now",
+    curPin: "Enter current PIN", curPattern: "Draw current pattern", next: "Continue",
+    chooseNew: "Choose a new lock:", pin: "Number PIN", pattern: "Pattern",
+    newPin: "New PIN (4 to 6 digits)", confirmPin: "Repeat new PIN", save: "Save",
+    pinRule: "PIN must be 4 to 6 digits", pinMismatch: "PINs do not match",
+    drawNew: "Draw a new pattern (4 or more dots)", drawAgain: "Draw again to confirm",
+    patternShort: "Connect 4 or more dots", patternMismatch: "Patterns do not match. Try again",
+    wrong: "Wrong lock. Attempts left: %d", blocked: "Too many attempts. Wait %d seconds",
+    changed: "Lock changed",
+    warn: "Warning: this deletes ALL files inside Safe Folder and removes the lock. This cannot be undone.",
+    pass: "Your account password", confirmReset: "Delete everything inside Safe Folder and start over?",
+    doneReset: "Safe Folder has been reset. Open it again to set a new lock.", cancel: "Cancel",
+  },
+}[LANG];
+
+const safeBox = $("safeBox");
+$("hSafe").textContent = SS.safe;
+const tok = localStorage.getItem("token");
+
+function sapi(path, opts = {}) {
+  opts.headers = Object.assign({ Authorization: "Bearer " + tok, "Content-Type": "application/json" }, opts.headers || {});
+  return fetch("/api/v1/safe" + path, opts);
+}
+function sfmt(s, v) {
+  return s.replace(/%[sd]/, () => String(v));
+}
+function sel(tag, text) {
+  const e = document.createElement(tag);
+  if (text) e.textContent = text;
+  return e;
+}
+function sinput(placeholder) {
+  const i = document.createElement("input");
+  i.type = "password";
+  i.inputMode = "numeric";
+  i.maxLength = 6;
+  i.placeholder = placeholder;
+  i.style.cssText = "width:100%;box-sizing:border-box;font-size:16px;padding:8px;margin:3px 0";
+  return i;
+}
+function smsg() {
+  const p = document.createElement("p");
+  p.style.color = "#c0392b";
+  p.style.minHeight = "20px";
+  return p;
+}
+function area() {
+  return document.getElementById("safeArea");
+}
+
+async function renderSafe() {
+  safeBox.innerHTML = "";
+  const r = await sapi("/status");
+  if (!r.ok) return;
+  const st = await r.json();
+  if (!st.configured) {
+    const a = sel("a", SS.openIt);
+    a.href = "/safe.html";
+    safeBox.append(sel("p", SS.notSet), a);
+    return;
+  }
+  const b1 = sel("button", SS.change);
+  b1.onclick = () => changeFlow(st.lock_type);
+  const b2 = sel("button", SS.reset);
+  b2.onclick = resetFlow;
+  const box = sel("div");
+  box.id = "safeArea";
+  safeBox.append(b1, b2, box);
+}
+
+function changeFlow(type) {
+  const a = area();
+  a.innerHTML = "";
+  const msg = smsg();
+  async function verify(cur) {
+    const r = await sapi("/unlock", { method: "POST", body: JSON.stringify({ lock: cur }) });
+    const d = await r.json();
+    if (r.status === 429) {
+      msg.textContent = sfmt(SS.blocked, d.retry_seconds);
+      return;
+    }
+    if (!r.ok) {
+      msg.textContent = d.attempts_left !== undefined ? sfmt(SS.wrong, d.attempts_left) : d.error || r.status;
+      return;
+    }
+    newLockFlow(cur);
+  }
+  if (type === "pin") {
+    const i = sinput(SS.curPin);
+    const go = sel("button", SS.next);
+    go.onclick = () => verify(i.value);
+    a.append(i, msg, go);
+  } else {
+    a.append(
+      sel("p", SS.curPattern),
+      makePatternPad((s) => {
+        if (s) verify(s);
+        else msg.textContent = SS.patternShort;
+      }),
+      msg
+    );
+  }
+}
+
+function newLockFlow(cur) {
+  const a = area();
+  a.innerHTML = "";
+  a.appendChild(sel("p", SS.chooseNew));
+  const sub = sel("div");
+  const b1 = sel("button", SS.pin);
+  b1.onclick = () => newPin(sub, cur);
+  const b2 = sel("button", SS.pattern);
+  b2.onclick = () => newPattern(sub, cur);
+  a.append(b1, b2, sub);
+}
+function newPin(sub, cur) {
+  sub.innerHTML = "";
+  const x = sinput(SS.newPin);
+  const y = sinput(SS.confirmPin);
+  const msg = smsg();
+  const go = sel("button", SS.save);
+  go.onclick = () => {
+    if (!/^\d{4,6}$/.test(x.value)) {
+      msg.textContent = SS.pinRule;
+      return;
+    }
+    if (x.value !== y.value) {
+      msg.textContent = SS.pinMismatch;
+      return;
+    }
+    saveLock(cur, "pin", x.value, msg);
+  };
+  sub.append(x, y, msg, go);
+}
+function newPattern(sub, cur) {
+  sub.innerHTML = "";
+  const info = sel("p", SS.drawNew);
+  const msg = smsg();
+  let first = null;
+  const pad = makePatternPad((s) => {
+    if (!s) {
+      msg.textContent = SS.patternShort;
+      return;
+    }
+    msg.textContent = "";
+    if (first === null) {
+      first = s;
+      info.textContent = SS.drawAgain;
+      return;
+    }
+    if (first !== s) {
+      first = null;
+      info.textContent = SS.drawNew;
+      msg.textContent = SS.patternMismatch;
+      return;
+    }
+    saveLock(cur, "pattern", s, msg);
+  });
+  sub.append(info, pad, msg);
+}
+async function saveLock(cur, type, lock, msg) {
+  const r = await sapi("/change-lock", { method: "POST", body: JSON.stringify({ current: cur, lock_type: type, lock: lock }) });
+  const d = await r.json();
+  if (!r.ok) {
+    msg.textContent = d.error || r.status;
+    return;
+  }
+  const a = area();
+  a.innerHTML = "";
+  a.appendChild(sel("p", SS.changed));
+  setTimeout(renderSafe, 1500);
+}
+
+function resetFlow() {
+  const a = area();
+  a.innerHTML = "";
+  const warn = sel("p", SS.warn);
+  warn.style.color = "#c0392b";
+  const pw = sinput(SS.pass);
+  pw.inputMode = "text";
+  pw.maxLength = 100;
+  const msg = smsg();
+  const go = sel("button", SS.reset);
+  go.onclick = async () => {
+    if (!pw.value) return;
+    if (!confirm(SS.confirmReset)) return;
+    const r = await sapi("/reset", { method: "POST", body: JSON.stringify({ password: pw.value }) });
+    const d = await r.json();
+    if (!r.ok) {
+      msg.textContent = d.error || r.status;
+      return;
+    }
+    a.innerHTML = "";
+    a.appendChild(sel("p", SS.doneReset));
+    setTimeout(renderSafe, 1500);
+  };
+  const cancel = sel("button", SS.cancel);
+  cancel.onclick = () => {
+    a.innerHTML = "";
+  };
+  a.append(warn, pw, msg, go, cancel);
+}
+
+renderSafe();
+;(function () {
+  var card = document.createElement('div');
+  card.className = 'card';
+  var h = document.createElement('h3');
+  h.textContent = LANG === 'en' ? 'Hidden files' : 'Faili zilizofichwa';
+  var b = document.createElement('button');
+  function paint() {
+    var on = localStorage.getItem('showHidden') === '1';
+    var pre = LANG === 'en' ? 'Show hidden files: ' : 'Onyesha faili zilizofichwa: ';
+    var st = on ? (LANG === 'en' ? 'On' : 'Imewashwa') : (LANG === 'en' ? 'Off' : 'Imezimwa');
+    b.textContent = pre + st;
+  }
+  b.onclick = function () {
+    if (localStorage.getItem('showHidden') === '1') localStorage.removeItem('showHidden');
+    else localStorage.setItem('showHidden', '1');
+    paint();
+  };
+  paint();
+  card.append(h, b);
+  var s = $('searchBtns').parentNode;
+  s.parentNode.insertBefore(card, s.nextSibling);
+})();
+
+(function(){
+  var box=document.getElementById('safeHideBox');
+  if(!box) return;
+  var en=localStorage.getItem('lang')==='en';
+  var btn=document.createElement('button');
+  function draw(){
+    var h=localStorage.getItem('hideSafe')==='1';
+    btn.textContent=h ? (en?'Safe Folder: Hidden on home':'Safe Folder: Imefichwa kwenye home') : (en?'Safe Folder: Shown on home':'Safe Folder: Inaonekana kwenye home');
+  }
+  btn.onclick=function(){
+    if(localStorage.getItem('hideSafe')==='1') localStorage.removeItem('hideSafe');
+    else localStorage.setItem('hideSafe','1');
+    draw();
+  };
+  draw();
+  box.append(btn);
+})();
+</script>
+</body>
+</html>

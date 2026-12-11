@@ -1,0 +1,780 @@
+<!DOCTYPE html>
+<html lang="sw">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Safe Folder</title>
+<style>
+body{font-family:sans-serif;margin:0;padding:12px;background:#f4f4f4}
+button{font-size:16px;padding:8px;margin:3px 3px 3px 0}
+input{font-size:16px;padding:8px;margin:3px 0;width:100%;box-sizing:border-box}
+.card{background:#fff;padding:12px;margin:10px 0;border-radius:6px}
+.row{background:#fff;padding:12px;margin:6px 0;border-radius:6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.row span{flex:1;word-break:break-all}
+.pad{position:relative;display:grid;grid-template-columns:repeat(3,56px);gap:28px;justify-content:center;touch-action:none;margin:16px auto;width:fit-content;padding:16px;user-select:none}
+.pad svg{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}
+.dot{width:56px;height:56px;border-radius:50%;background:#bbb}
+.dot.on{background:#4a90e2}
+html[data-theme="dark"] .dot{background:#555}
+html[data-theme="dark"] .dot.on{background:#4a90e2}
+.msg{color:#c0392b;min-height:22px}
+</style>
+<link rel="stylesheet" href="/theme.css">
+<script src="/theme.js"></script><script src="/icons.js"></script><script src="/apk.js"></script>
+<link rel="stylesheet" href="/look.css"></head>
+<body>
+<p><a href="/" id="back"></a></p>
+<h2>Safe Folder</h2>
+<div id="view"></div>
+<div id="viewer" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.9);z-index:10;text-align:center;overflow:auto" onclick="closeViewer()"><img id="viewimg" style="max-width:100%;max-height:90vh;margin-top:5vh"></div>
+<script>
+const LANG = localStorage.getItem("lang") === "en" ? "en" : "sw";
+const S = {
+  sw: {
+    back: "← Rudi", setupTitle: "Weka kufuli la Safe Folder", choose: "Chagua aina ya kufuli:",
+    pin: "PIN ya namba", pattern: "Mchoro", newPin: "PIN mpya (tarakimu 4 hadi 6)", confirmPin: "Rudia PIN",
+    save: "Hifadhi", pinRule: "PIN iwe tarakimu 4 hadi 6", pinMismatch: "PIN hazilingani",
+    drawNew: "Chora mchoro mpya (nukta 4 au zaidi)", drawAgain: "Chora tena kuthibitisha",
+    patternShort: "Unganisha nukta 4 au zaidi", patternMismatch: "Michoro haifanani. Jaribu tena",
+    unlockTitle: "Fungua Safe Folder", enterPin: "Weka PIN", unlock: "Fungua", enterPattern: "Chora mchoro wako",
+    wrong: "Kufuli si sahihi. Majaribio yaliyobaki: %d", blocked: "Majaribio mengi. Subiri sekunde %d",
+    lockNow: "Funga sasa", empty: "Safe Folder ni tupu", view: "Ona", download: "Pakua", rename: "Jina", del: "Futa",
+    newName: "Jina jipya:", confirmDel: "Futa kabisa: %s? Haiwezi kurudishwa.", error: "Kosa: ",
+    timeout: "Safe Folder imefungwa kiotomatiki", hint: "Faili za hapa hazionekani popote pengine.",
+  },
+  en: {
+    back: "← Back", setupTitle: "Set up Safe Folder lock", choose: "Choose a lock type:",
+    pin: "Number PIN", pattern: "Pattern", newPin: "New PIN (4 to 6 digits)", confirmPin: "Repeat PIN",
+    save: "Save", pinRule: "PIN must be 4 to 6 digits", pinMismatch: "PINs do not match",
+    drawNew: "Draw a new pattern (4 or more dots)", drawAgain: "Draw again to confirm",
+    patternShort: "Connect 4 or more dots", patternMismatch: "Patterns do not match. Try again",
+    unlockTitle: "Unlock Safe Folder", enterPin: "Enter PIN", unlock: "Unlock", enterPattern: "Draw your pattern",
+    wrong: "Wrong lock. Attempts left: %d", blocked: "Too many attempts. Wait %d seconds",
+    lockNow: "Lock now", empty: "Safe Folder is empty", view: "View", download: "Download", rename: "Rename", del: "Delete",
+    newName: "New name:", confirmDel: "Permanently delete: %s? This cannot be undone.", error: "Error: ",
+    timeout: "Safe Folder locked automatically", hint: "Files here do not appear anywhere else.",
+  },
+}[LANG];
+
+const $ = (id) => document.getElementById(id);
+const view = $("view");
+const token = localStorage.getItem("token") || 'x';
+if (!token) location.href = "/";
+let safeToken = null;
+let lockTimer = null;
+document.documentElement.lang = LANG;
+$("back").textContent = S.back;
+$("back").href = "/";
+
+function fmt(s, v) {
+  return s.replace(/%[sd]/, () => String(v));
+}
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+function api(path, opts = {}) {
+  opts.headers = Object.assign({ Authorization: "Bearer " + token }, opts.headers || {});
+  if (safeToken) opts.headers["X-Safe-Token"] = safeToken;
+  return fetch("/api/v1/safe" + path, opts);
+}
+function logout() {
+  localStorage.removeItem("token");
+  location.href = "/";
+}
+const JSONH = { "Content-Type": "application/json" };
+
+function makePatternPad(onDone) {
+  const wrap = el("div", "", "pad");
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  wrap.appendChild(svg);
+  const dots = [];
+  for (let i = 1; i <= 9; i++) {
+    const d = el("div", "", "dot");
+    d.dataset.n = i;
+    wrap.appendChild(d);
+    dots.push(d);
+  }
+  let seq = [];
+  let drawing = false;
+  function center(d) {
+    const r = d.getBoundingClientRect();
+    const w = wrap.getBoundingClientRect();
+    return [r.left - w.left + r.width / 2, r.top - w.top + r.height / 2];
+  }
+  function reset() {
+    seq = [];
+    dots.forEach((d) => d.classList.remove("on"));
+    svg.innerHTML = "";
+  }
+  function add(d) {
+    const n = Number(d.dataset.n);
+    if (seq.includes(n)) return;
+    seq.push(n);
+    d.classList.add("on");
+    const pts = seq.map((x) => center(dots[x - 1]).join(",")).join(" ");
+    svg.innerHTML = '<polyline points="' + pts + '" fill="none" stroke="#4a90e2" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>';
+  }
+  function hit(e) {
+    const t = document.elementFromPoint(e.clientX, e.clientY);
+    if (t && t.classList.contains("dot")) add(t);
+  }
+  function end() {
+    if (!drawing) return;
+    drawing = false;
+    const s = seq.join("-");
+    const ok = seq.length >= 4;
+    setTimeout(reset, 300);
+    onDone(ok ? s : null);
+  }
+  wrap.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    reset();
+    drawing = true;
+    wrap.setPointerCapture(e.pointerId);
+    hit(e);
+  });
+  wrap.addEventListener("pointermove", (e) => {
+    if (drawing) hit(e);
+  });
+  wrap.addEventListener("pointerup", end);
+  wrap.addEventListener("pointercancel", end);
+  return wrap;
+}
+
+async function start() {
+  safeToken = null;
+  clearTimeout(lockTimer);
+  view.innerHTML = "";
+  const r = await api("/status");
+  if (r.status === 401) return logout();
+  const d = await r.json();
+  if (!d.configured) renderSetup();
+  else renderUnlock(d.lock_type);
+}
+
+function renderSetup() {
+  view.innerHTML = "";
+  const card = el("div", "", "card");
+  card.appendChild(el("h3", S.setupTitle));
+  card.appendChild(el("p", S.choose));
+  const area = el("div");
+  const b1 = el("button", S.pin);
+  b1.onclick = () => setupPin(area);
+  const b2 = el("button", S.pattern);
+  b2.onclick = () => setupPattern(area);
+  card.append(b1, b2, area);
+  view.appendChild(card);
+}
+function setupPin(area) {
+  area.innerHTML = "";
+  const a = el("input");
+  a.type = "password";
+  a.inputMode = "numeric";
+  a.maxLength = 6;
+  a.placeholder = S.newPin;
+  const b = el("input");
+  b.type = "password";
+  b.inputMode = "numeric";
+  b.maxLength = 6;
+  b.placeholder = S.confirmPin;
+  const msg = el("p", "", "msg");
+  const go = el("button", S.save);
+  go.onclick = () => {
+    if (!/^\d{4,6}$/.test(a.value)) {
+      msg.textContent = S.pinRule;
+      return;
+    }
+    if (a.value !== b.value) {
+      msg.textContent = S.pinMismatch;
+      return;
+    }
+    doSetup("pin", a.value, msg);
+  };
+  area.append(a, b, msg, go);
+}
+function setupPattern(area) {
+  area.innerHTML = "";
+  const info = el("p", S.drawNew);
+  const msg = el("p", "", "msg");
+  let first = null;
+  const pad = makePatternPad((s) => {
+    if (!s) {
+      msg.textContent = S.patternShort;
+      return;
+    }
+    msg.textContent = "";
+    if (first === null) {
+      first = s;
+      info.textContent = S.drawAgain;
+      return;
+    }
+    if (first !== s) {
+      first = null;
+      info.textContent = S.drawNew;
+      msg.textContent = S.patternMismatch;
+      return;
+    }
+    doSetup("pattern", s, msg);
+  });
+  area.append(info, pad, msg);
+}
+async function doSetup(type, lock, msg) {
+  const r = await api("/setup", { method: "POST", headers: JSONH, body: JSON.stringify({ lock_type: type, lock: lock }) });
+  const d = await r.json();
+  if (!r.ok) {
+    msg.textContent = d.error || r.status;
+    return;
+  }
+  safeToken = d.safe_token;
+  openVault();
+}
+
+function renderUnlock(type) {
+  view.innerHTML = "";
+  const card = el("div", "", "card");
+  card.appendChild(el("h3", S.unlockTitle));
+  const msg = el("p", "", "msg");
+  if (type === "pin") {
+    const i = el("input");
+    i.type = "password";
+    i.inputMode = "numeric";
+    i.maxLength = 6;
+    i.placeholder = S.enterPin;
+    const go = el("button", S.unlock);
+    go.onclick = () => doUnlock(i.value, msg);
+    i.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") go.click();
+    });
+    card.append(i, msg, go);
+  } else {
+    card.appendChild(el("p", S.enterPattern));
+    card.append(
+      makePatternPad((s) => {
+        if (s) doUnlock(s, msg);
+        else msg.textContent = S.patternShort;
+      }),
+      msg
+    );
+  }
+  view.appendChild(card);
+}
+async function doUnlock(lock, msg) {
+  const r = await api("/unlock", { method: "POST", headers: JSONH, body: JSON.stringify({ lock: lock }) });
+  const d = await r.json();
+  if (r.status === 429) {
+    msg.textContent = fmt(S.blocked, d.retry_seconds);
+    return;
+  }
+  if (!r.ok) {
+    msg.textContent = d.attempts_left !== undefined ? fmt(S.wrong, d.attempts_left) : d.error || r.status;
+    return;
+  }
+  safeToken = d.safe_token;
+  openVault();
+}
+
+function openVault() {
+  clearTimeout(lockTimer);
+  lockTimer = setTimeout(() => {
+    alert(S.timeout);
+    start();
+  }, 9 * 60 * 1000);
+  loadFiles();
+}
+async function loadFiles() {
+  const r = await api("/files");
+  if (r.status === 401) return start();
+  renderVault(await r.json());
+}
+async function getBlob(f) {
+  const r = await api("/files/" + f.id + "/download");
+  if (r.status === 401) {
+    start();
+    return null;
+  }
+  if (!r.ok) {
+    alert(S.error + r.status);
+    return null;
+  }
+  return r.blob();
+}
+async function preview(f) {
+  const b = await getBlob(f);
+  if (!b) return;
+  $("viewimg").src = URL.createObjectURL(b);
+  $("viewer").style.display = "block";
+}
+function closeViewer() {
+  $("viewer").style.display = "none";
+  $("viewimg").src = "";
+}
+async function download(f) {
+  const b = await getBlob(f);
+  if (!b) return;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(b);
+  a.download = f.name;
+  a.click();
+}
+async function renameFile(f) {
+  const name = prompt(S.newName, f.name);
+  if (name === null || name.trim() === "") return;
+  const r = await api("/files/" + f.id, { method: "PATCH", headers: JSONH, body: JSON.stringify({ name: name.trim() }) });
+  if (!r.ok) {
+    const d = await r.json();
+    alert(S.error + (d.error || r.status));
+  }
+  loadFiles();
+}
+async function removeFile(f) {
+  if (!confirm(fmt(S.confirmDel, f.name))) return;
+  await api("/files/" + f.id, { method: "DELETE" });
+  loadFiles();
+}
+async function upload(input) {
+  for (const file of input.files) {
+    const fd = new FormData();
+    fd.append("file", file);
+    const r = await api("/upload", { method: "POST", body: fd });
+    if (r.status === 401) return start();
+    if (!r.ok) alert(S.error + file.name + " (" + r.status + ")");
+  }
+  input.value = "";
+  loadFiles();
+}
+
+start();
+Object.assign(
+  S,
+  {
+    sw: {
+      addFrom: "Ongeza kutoka faili zangu",
+      pickTitle: "Chagua faili la kuhamishia Safe Folder:",
+      move: "Hamisha",
+      moveOut: "Toa nje",
+      noFiles: "Hakuna faili za kuhamisha",
+      backVault: "← Rudi kwenye Safe Folder",
+      confirmOut: "Toa \"%s\" kwenye Safe Folder na lirudi kwenye faili zako za kawaida (ukurasa mkuu)?",
+    },
+    en: {
+      addFrom: "Add from my files",
+      pickTitle: "Choose a file to move into Safe Folder:",
+      move: "Move",
+      moveOut: "Move out",
+      noFiles: "No files to move",
+      backVault: "← Back to Safe Folder",
+      confirmOut: "Move \"%s\" out of Safe Folder back to your regular files (home page)?",
+    },
+  }[LANG]
+);
+
+function renderVault(files) {
+  view.innerHTML = "";
+  const lockBtn = el("button", "🔒 " + S.lockNow);
+  lockBtn.onclick = () => start();
+  const addBtn = el("button", "📥 " + S.addFrom);
+  addBtn.onclick = () => showCandidates();
+  const inp = el("input");
+  inp.type = "file";
+  inp.multiple = true;
+  inp.onchange = () => upload(inp);
+  view.append(lockBtn, addBtn, inp, el("small", S.hint));
+  const list = el("div");
+  files.forEach((f) => list.appendChild(fileRow(f)));
+  if (!files.length) list.textContent = S.empty;
+  view.appendChild(list);
+}
+
+function fileRow(f) {
+  const d = el("div", "", "row");
+  d.appendChild(el("span", "📄 " + f.name + " (" + f.size_bytes + " B)"));
+  const t = String(f.mime_type);
+  if (t.startsWith("image/") && !t.includes("heic")) {
+    const v = el("button", S.view);
+    v.onclick = () => preview(f);
+    d.appendChild(v);
+  }
+  const dl = el("button", S.download);
+  dl.onclick = () => download(f);
+  const rn = el("button", S.rename);
+  rn.onclick = () => renameFile(f);
+  const mo = el("button", S.moveOut);
+  mo.onclick = () => moveOut(f);
+  const rm = el("button", S.del);
+  rm.onclick = () => removeFile(f);
+  d.append(dl, rn, mo, rm);
+  return d;
+}
+
+async function showCandidates() {
+  const r = await api("/candidates");
+  if (r.status === 401) return start();
+  const files = await r.json();
+  view.innerHTML = "";
+  const back = el("button", S.backVault);
+  back.onclick = () => loadFiles();
+  view.append(back, el("p", S.pickTitle));
+  const list = el("div");
+  files.forEach((f) => {
+    const d = el("div", "", "row");
+    d.appendChild(el("span", "📄 " + f.name + " (" + f.size_bytes + " B)"));
+    const b = el("button", S.move);
+    b.onclick = async () => {
+      const x = await api("/move-in/" + f.id, { method: "POST" });
+      if (x.status === 401) return start();
+      if (!x.ok) {
+        const e = await x.json();
+        alert(S.error + (e.error || x.status));
+        return;
+      }
+      d.remove();
+    };
+    d.appendChild(b);
+    list.appendChild(d);
+  });
+  if (!files.length) list.textContent = S.noFiles;
+  view.appendChild(list);
+}
+
+async function moveOut(f) {
+  if (!confirm(fmt(S.confirmOut, f.name))) return;
+  const r = await api("/move-out/" + f.id, { method: "POST" });
+  if (r.status === 401) return start();
+  if (!r.ok) {
+    const e = await r.json();
+    alert(S.error + (e.error || r.status));
+    return;
+  }
+  loadFiles();
+}
+;(function () {
+  async function moveAll(ids) {
+    var fail = 0;
+    for (var i = 0; i < ids.length; i++) {
+      var r = await api('/move-in/' + ids[i], { method: 'POST' });
+      if (!r.ok) fail++;
+    }
+    if (fail) alert((LANG === 'en' ? 'Failed: ' : 'Imeshindwa: ') + fail);
+  }
+  var oldRender = renderVault;
+  renderVault = function (files) {
+    var raw = sessionStorage.getItem('moveToSafe');
+    if (raw) {
+      sessionStorage.removeItem('moveToSafe');
+      var p = null;
+      try { p = JSON.parse(raw); } catch (e) {}
+      if (p && p.ids && Date.now() - p.t < 300000) {
+        moveAll(p.ids).then(function () { loadFiles(); });
+      }
+    }
+    return oldRender(files);
+  };
+})();
+;(function () {
+  var L = {
+    sw: {all:'Chagua zote',sort:'Panga kwa',lock:'Funga sasa',add:'Ongeza kutoka faili zangu',search:'Tafuta...',today:'Leo',yest:'Jana',now:'sasa hivi',min:'dakika zilizopita',hr:'saa zilizopita',day:'siku zilizopita',sel:'Chagua',open:'Fungua',rename:'Badilisha jina',out:'Toa nje ya Safe Folder',del:'Futa',info:'Taarifa ya faili',selected:'zimechaguliwa',desel:'Ondoa uteuzi wote',n1:'Jina (A-Z)',d1:'Tarehe (mpya kwanza)',d2:'Tarehe (za zamani kwanza)',s1:'Ukubwa (kubwa kwanza)',s2:'Ukubwa (ndogo kwanza)',cdel:'Futa kabisa faili zilizochaguliwa',cout:'Toa nje faili zilizochaguliwa',size:'Ukubwa',type:'Aina',date:'Tarehe',err:'Hitilafu: '},
+    en: {all:'Select all',sort:'Sort by',lock:'Lock now',add:'Add from my files',search:'Search...',today:'Today',yest:'Yesterday',now:'just now',min:'min ago',hr:'h ago',day:'d ago',sel:'Select',open:'Open',rename:'Rename',out:'Move out of Safe Folder',del:'Delete',info:'File info',selected:'selected',desel:'Deselect all',n1:'Name (A-Z)',d1:'Date (newest first)',d2:'Date (oldest first)',s1:'Size (largest first)',s2:'Size (smallest first)',cdel:'Delete the selected files permanently',cout:'Move the selected files out',size:'Size',type:'Type',date:'Date',err:'Error: '}
+  }[LANG];
+  var F = [], SEL = {}, cache = {}, QI = null;
+  var MODE = localStorage.getItem('safeView') === 'list' ? 'list' : 'grid';
+  var SORT = localStorage.getItem('safeSort') || 'date_new';
+  var NL = String.fromCharCode(10);
+  $('back').href = '/home.html';
+  var st = document.createElement('style');
+  st.textContent = '#sv .bar{display:flex;gap:8px;align-items:center;margin:8px 0}#sv button{background:rgba(127,127,127,.18);color:inherit;border:1px solid rgba(127,127,127,.35);border-radius:8px;padding:8px 12px;font-size:14px}#sv input.q{flex:1;min-width:0;padding:8px 12px;border-radius:18px;border:1px solid rgba(127,127,127,.35);background:rgba(127,127,127,.15);color:inherit;font-size:15px}#sv h4{margin:14px 4px 6px;font-size:14px;opacity:.7;display:flex;justify-content:space-between}#sv .g{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}#sv .c{position:relative;aspect-ratio:1;border-radius:8px;overflow:hidden;background:rgba(127,127,127,.18)}#sv .tb{display:flex;align-items:center;justify-content:center;font-size:38px;width:100%;height:100%;overflow:hidden}#sv .tb img{width:100%;height:100%;object-fit:cover}#sv .sz{position:absolute;top:4px;right:6px;font-size:12px;color:#fff;text-shadow:0 0 3px #000}#sv .c .dt{position:absolute;bottom:2px;right:2px;padding:2px 8px;background:rgba(0,0,0,.45);color:#fff;border:0}#sv .r{display:flex;align-items:center;gap:10px;padding:8px 4px;border-radius:10px}#sv .r .tb{width:56px;height:56px;flex:0 0 56px;border-radius:12px;font-size:28px;background:rgba(127,127,127,.18)}#sv .tx{flex:1;min-width:0}#sv .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#sv .tx small{opacity:.65}#sv .r .dt{border:0;background:transparent;font-size:20px}#sv .on{outline:3px solid #4f8cff}#sv .ck{width:24px;height:24px;border-radius:12px;background:#4f8cff;color:#fff;display:flex;align-items:center;justify-content:center;font-size:14px;flex:0 0 24px}#sv .c .ck{position:absolute;top:6px;left:6px}#sv.sm .dt{display:none}#sv .fab{position:fixed;right:16px;bottom:20px;width:56px;height:56px;border-radius:28px;font-size:24px;background:#4f8cff;color:#fff;border:0}#svs{display:none;position:fixed;inset:0;z-index:49}#svp{display:none;position:fixed;z-index:50;border:1px solid rgba(127,127,127,.5);border-radius:12px;padding:6px;min-width:240px;max-height:80vh;overflow-y:auto}#svp button{display:block;width:100%;text-align:left;border:0;background:transparent;color:inherit;padding:11px 12px;font-size:15px}';
+  document.head.appendChild(st);
+  function when(s) { return new Date(String(s).replace(' ', 'T') + 'Z'); }
+  function ago(d) {
+    var m = Math.floor((Date.now() - d.getTime()) / 60000);
+    if (m < 1) return L.now;
+    if (m < 60) return m + ' ' + L.min;
+    var h = Math.floor(m / 60);
+    if (h < 24) return h + ' ' + L.hr;
+    var dd = Math.floor(h / 24);
+    if (dd < 7) return dd + ' ' + L.day;
+    return d.toLocaleDateString();
+  }
+  function dayLabel(d) {
+    var y = new Date(Date.now() - 86400000);
+    if (d.toDateString() === new Date().toDateString()) return L.today;
+    if (d.toDateString() === y.toDateString()) return L.yest;
+    return d.toLocaleDateString(LANG === 'en' ? 'en-GB' : 'sw-TZ', { day: 'numeric', month: 'short', year: 'numeric' });
+  }
+  function fmtS(b) {
+    if (b < 1024) return b + ' B';
+    if (b < 1048576) return (b / 1024).toFixed(1) + ' KB';
+    if (b < 1073741824) return (b / 1048576).toFixed(1) + ' MB';
+    return (b / 1073741824).toFixed(2) + ' GB';
+  }
+  function ic(m) {
+    m = String(m || '');
+    if (m.indexOf('image/') === 0) return '🖼️';
+    if (m.indexOf('video/') === 0) return '🎬';
+    if (m.indexOf('audio/') === 0) return '🎵';
+    if (m.indexOf('pdf') >= 0 || m.indexOf('text/') === 0) return '📄';
+    return '📎';
+  }
+  async function loadThumb(id, box) {
+    if (!cache[id]) {
+      var r = await api('/files/' + id + '/download');
+      if (!r.ok) return;
+      cache[id] = URL.createObjectURL(await r.blob());
+    }
+    var im = document.createElement('img');
+    im.src = cache[id];
+    box.textContent = '';
+    box.appendChild(im);
+  }
+  var io = new IntersectionObserver(function (es) {
+    es.forEach(function (e) {
+      if (!e.isIntersecting) return;
+      io.unobserve(e.target);
+      loadThumb(e.target.getAttribute('data-id'), e.target);
+    });
+  }, { rootMargin: '200px' });
+  function tbox(f) {
+    var b = el('div', ic(f.mime_type), 'tb');
+    var m = String(f.mime_type || '');
+    if (m.indexOf('image/') === 0 && m.indexOf('heic') < 0) {
+      b.setAttribute('data-id', f.id);
+      if (cache[f.id]) loadThumb(f.id, b); else io.observe(b);
+    }
+    return b;
+  }
+  async function openF(f) {
+    var r = await api('/files/' + f.id + '/download');
+    if (r.status === 401) { start(); return; }
+    if (!r.ok) { alert(L.err + r.status); return; }
+    var b = await r.blob();
+    var ext = (f.name.split('.').pop() || '').toLowerCase();
+    var M = {mp3:'audio/mpeg',m4a:'audio/mp4',wav:'audio/wav',ogg:'audio/ogg',aac:'audio/aac',flac:'audio/flac',mp4:'video/mp4',webm:'video/webm',mov:'video/quicktime','3gp':'video/3gpp',jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',gif:'image/gif',webp:'image/webp',pdf:'application/pdf',txt:'text/plain'};
+    if (M[ext]) b = new Blob([b], {type: M[ext]});
+    var u = URL.createObjectURL(b);
+    var t = String(f.mime_type || '') + ' ' + b.type;
+    if (t.indexOf('image/') >= 0 || t.indexOf('pdf') >= 0 || t.indexOf('text/') >= 0 || t.indexOf('audio/') >= 0 || t.indexOf('video/') >= 0) {
+      openViewer(u, f, t);
+    } else {
+      var a = document.createElement('a');
+      a.href = u; a.download = f.name;
+      document.body.appendChild(a); a.click(); a.remove();
+    }
+  }
+  function info(f) {
+    alert([f.name, L.size + ': ' + fmtS(f.size_bytes || 0), L.type + ': ' + (f.mime_type || '?'), L.date + ': ' + when(f.created_at).toLocaleString()].join(NL));
+  }
+  function visible() {
+    var q = QI ? QI.value.trim().toLowerCase() : '';
+    var a = F.filter(function (f) { return !q || String(f.name).toLowerCase().indexOf(q) >= 0; });
+    a.sort(function (x, y) {
+      if (SORT === 'name') return String(x.name).localeCompare(String(y.name));
+      if (SORT === 'size_big') return (y.size_bytes || 0) - (x.size_bytes || 0);
+      if (SORT === 'size_small') return (x.size_bytes || 0) - (y.size_bytes || 0);
+      if (SORT === 'date_old') return x.id - y.id;
+      return y.id - x.id;
+    });
+    return a;
+  }
+  function tog(f) {
+    if (SEL[f.id]) delete SEL[f.id]; else SEL[f.id] = f;
+    draw();
+  }
+  function bind(n, f) {
+    n.onclick = function () { if (Object.keys(SEL).length) tog(f); else openF(f); };
+    n.oncontextmenu = function (e) { e.preventDefault(); tog(f); };
+    if (SEL[f.id]) { n.classList.add('on'); n.appendChild(el('span', '✔', 'ck')); }
+  }
+  function dots(f) {
+    var d = el('button', '⋮', 'dt');
+    d.onclick = function (e) { e.stopPropagation(); fileMenu(f, d); };
+    return d;
+  }
+  function cell(f) {
+    var c = el('div', '', 'c');
+    c.append(tbox(f), el('span', fmtS(f.size_bytes || 0), 'sz'), dots(f));
+    bind(c, f);
+    return c;
+  }
+  function row(f) {
+    var r = el('div', '', 'r');
+    var tx = el('div', '', 'tx');
+    tx.append(el('div', f.name, 'nm'), el('small', fmtS(f.size_bytes || 0) + ' • ' + ago(when(f.created_at))));
+    r.append(tbox(f), tx, dots(f));
+    bind(r, f);
+    return r;
+  }
+  function closePop() { $('svp').style.display = 'none'; $('svs').style.display = 'none'; }
+  function showPop(items, anchor) {
+    var p = $('svp');
+    p.innerHTML = '';
+    items.forEach(function (it) {
+      var b = el('button', it[0]);
+      b.onclick = function () { closePop(); it[1](); };
+      p.appendChild(b);
+    });
+    var cs = getComputedStyle(document.body);
+    p.style.background = cs.backgroundColor === 'rgba(0, 0, 0, 0)' ? '#1f1f1f' : cs.backgroundColor;
+    p.style.color = cs.color;
+    p.style.display = 'block';
+    var r = anchor.getBoundingClientRect();
+    p.style.right = '12px';
+    p.style.top = Math.max(8, Math.min(r.bottom, window.innerHeight - p.offsetHeight - 8)) + 'px';
+    $('svs').style.display = 'block';
+  }
+  function fileMenu(f, a) {
+    showPop([
+      [L.sel, function () { SEL[f.id] = f; draw(); }],
+      [L.open, function () { openF(f); }],
+      [L.rename, function () { renameFile(f); }],
+      [L.out, function () { moveOut(f); }],
+      [L.del, function () { removeFile(f); }],
+      [L.info, function () { info(f); }]
+    ], a);
+  }
+  function sortMenu(a) {
+    showPop([['name', L.n1], ['date_new', L.d1], ['date_old', L.d2], ['size_big', L.s1], ['size_small', L.s2]].map(function (o) {
+      return [(SORT === o[0] ? '✓ ' : '') + o[1], function () {
+        SORT = o[0];
+        localStorage.setItem('safeSort', SORT);
+        draw();
+      }];
+    }), a);
+  }
+  function mainMenu(a) {
+    showPop([
+      [L.all, function () { visible().forEach(function (f) { SEL[f.id] = f; }); draw(); }],
+      [L.sort, function () { sortMenu(a); }],
+      [L.lock, function () { start(); }],
+      [L.add, function () { showCandidates(); }]
+    ], a);
+  }
+  function selMenu(a) {
+    showPop([
+      [L.desel, function () { SEL = {}; draw(); }],
+      [L.out, function () { bulk('out'); }]
+    ], a);
+  }
+  async function bulk(kind) {
+    var ids = Object.keys(SEL);
+    var msg = kind === 'out' ? L.cout : L.cdel;
+    if (!confirm(msg + ' (' + ids.length + ')?')) return;
+    for (var i = 0; i < ids.length; i++) {
+      var r = kind === 'out'
+        ? await api('/move-out/' + ids[i], { method: 'POST' })
+        : await api('/files/' + ids[i], { method: 'DELETE' });
+      if (r.status === 401) { start(); return; }
+    }
+    SEL = {};
+    loadFiles();
+  }
+  function barState(n) {
+    $('tbar').style.display = n ? 'none' : 'flex';
+    var s = $('selb');
+    s.style.display = n ? 'flex' : 'none';
+    s.innerHTML = '';
+    if (!n) return;
+    var tot = 0;
+    Object.keys(SEL).forEach(function (k) { tot += SEL[k].size_bytes || 0; });
+    var x = el('button', '✕');
+    x.onclick = function () { SEL = {}; draw(); };
+    var t = el('div', '', 'tx');
+    t.append(el('b', n + ' ' + L.selected), el('br'), el('small', fmtS(tot)));
+    var o = el('button', '📤');
+    o.title = L.out;
+    o.onclick = function () { bulk('out'); };
+    var d = el('button', '🗑️');
+    d.title = L.del;
+    d.onclick = function () { bulk('del'); };
+    var m = el('button', '⋮');
+    m.onclick = function () { selMenu(m); };
+    s.append(x, t, o, d, m);
+  }
+  function draw() {
+    var box = $('svl');
+    box.innerHTML = '';
+    var n = Object.keys(SEL).length;
+    $('sv').classList.toggle('sm', n > 0);
+    barState(n);
+    var list = visible();
+    if (!list.length) { box.appendChild(el('p', S.empty)); return; }
+    var byDate = SORT === 'date_new' || SORT === 'date_old';
+    var groups = [];
+    list.forEach(function (f) {
+      var lab = byDate ? dayLabel(when(f.created_at)) : '';
+      var g = groups[groups.length - 1];
+      if (!g || g.lab !== lab) { g = { lab: lab, items: [] }; groups.push(g); }
+      g.items.push(f);
+    });
+    groups.forEach(function (g) {
+      if (g.lab) {
+        var h = el('h4', g.lab);
+        var all = g.items.every(function (f) { return SEL[f.id]; });
+        var c = el('span', all ? '✔' : '○');
+        c.onclick = function () {
+          g.items.forEach(function (f) { if (all) delete SEL[f.id]; else SEL[f.id] = f; });
+          draw();
+        };
+        h.appendChild(c);
+        box.appendChild(h);
+      }
+      var w = el('div', '', MODE === 'grid' ? 'g' : 'l');
+      g.items.forEach(function (f) { w.appendChild(MODE === 'grid' ? cell(f) : row(f)); });
+      box.appendChild(w);
+    });
+  }
+  var prev = renderVault;
+  renderVault = function (files) {
+    prev(files);
+    F = files;
+    SEL = {};
+    view.innerHTML = '';
+    var root = el('div');
+    root.id = 'sv';
+    var tbar = el('div', '', 'bar');
+    tbar.id = 'tbar';
+    var lk = el('button', '🔒');
+    lk.title = L.lock;
+    lk.onclick = function () { start(); };
+    QI = el('input');
+    QI.className = 'q';
+    QI.placeholder = L.search;
+    QI.oninput = function () { draw(); };
+    var md = el('button', MODE === 'grid' ? '☰' : '▦');
+    md.onclick = function () {
+      MODE = MODE === 'grid' ? 'list' : 'grid';
+      localStorage.setItem('safeView', MODE);
+      md.textContent = MODE === 'grid' ? '☰' : '▦';
+      draw();
+    };
+    var mb = el('button', '⋮');
+    mb.onclick = function () { mainMenu(mb); };
+    tbar.append(lk, QI, md, mb);
+    var selb = el('div', '', 'bar');
+    selb.id = 'selb';
+    selb.style.display = 'none';
+    var hint = el('small', S.hint);
+    hint.style.opacity = '.65';
+    var list = el('div');
+    list.id = 'svl';
+    var inp = el('input');
+    inp.type = 'file';
+    inp.multiple = true;
+    inp.style.display = 'none';
+    inp.onchange = function () { upload(inp); };
+    var fab = el('button', '+', 'fab');
+    fab.onclick = function () { inp.click(); };
+    var shade = el('div');
+    shade.id = 'svs';
+    shade.onclick = closePop;
+    var pop = el('div');
+    pop.id = 'svp';
+    root.append(tbar, selb, hint, list, inp, fab, shade, pop);
+    view.appendChild(root);
+    draw();
+  };
+})();
+</script>
+<script src="/viewer.js"></script><script src="/viewer-video.js"></script></body>
+</html>

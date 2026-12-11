@@ -1,0 +1,73 @@
+const express = require("express");
+const db = require("./db");
+
+module.exports = (auth) => {
+  const router = express.Router();
+  router.use(auth);
+
+  router.post("/", (req, res) => {
+    const { name, parent_id } = req.body;
+    if (!name) {
+      return res.status(400).json({ error: "Jina la folda linahitajika" });
+    }
+    if (parent_id) {
+      const parent = db
+        .prepare("SELECT id FROM folders WHERE id = ? AND user_id = ?")
+        .get(parent_id, req.user.id);
+      if (!parent) {
+        return res.status(404).json({ error: "Folda mama haipatikani" });
+      }
+    }
+    const result = db
+      .prepare("INSERT INTO folders (user_id, parent_id, name) VALUES (?, ?, ?)")
+      .run(req.user.id, parent_id || null, name);
+    res.status(201).json({
+      id: Number(result.lastInsertRowid),
+      name,
+      parent_id: parent_id || null,
+    });
+  });
+
+  router.get("/", (req, res) => {
+    const parent = req.query.parent;
+    const rows = parent
+      ? db
+          .prepare("SELECT id, name, parent_id FROM folders WHERE user_id = ? AND parent_id = ?")
+          .all(req.user.id, parent)
+      : db
+          .prepare("SELECT id, name, parent_id FROM folders WHERE user_id = ? AND parent_id IS NULL")
+          .all(req.user.id);
+    res.json(rows);
+  });
+  router.delete("/:id", (req, res) => {
+    const id = req.params.id;
+
+    const folder = db
+      .prepare("SELECT id FROM folders WHERE id = ? AND user_id = ?")
+      .get(id, req.user.id);
+
+    if (!folder) {
+      return res.status(404).json({ error: "Folda haipatikani" });
+    }
+
+    const subfolders = db
+      .prepare("SELECT id FROM folders WHERE parent_id = ?")
+      .get(id);
+
+    const files = db
+      .prepare("SELECT id FROM files WHERE folder_id = ?")
+      .get(id);
+
+    if (subfolders || files) {
+      return res.status(400).json({
+        error: "Futa kwanza mafaili na folda ndogo zilizomo"
+      });
+    }
+
+    db.prepare("DELETE FROM folders WHERE id = ? AND user_id = ?")
+      .run(id, req.user.id);
+
+    res.json({ message: "Folda imefutwa" });
+  });
+  return router;
+};

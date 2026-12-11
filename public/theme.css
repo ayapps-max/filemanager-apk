@@ -1,0 +1,6 @@
+html[data-theme="dark"] body{background:#121212;color:#e8e8e8}
+html[data-theme="dark"] .row,html[data-theme="dark"] .card{background:#1e1e1e !important}
+html[data-theme="dark"] input,html[data-theme="dark"] button{background:#2a2a2a;color:#e8e8e8;border:1px solid #555}
+html[data-theme="dark"] button.on{border:2px solid #8ab4f8}
+html[data-theme="dark"] a{color:#8ab4f8}
+html[data-theme="dark"] small{color:#aaa !important}

@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="sw">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recycle Bin</title>
+<style>
+body{font-family:sans-serif;margin:0;padding:12px;background:#f4f4f4}
+button{font-size:16px;padding:8px;margin:3px 0}
+.row{background:#fff;padding:12px;margin:6px 0;border-radius:6px;display:flex;gap:6px;align-items:center}
+.row span{flex:1;word-break:break-all}
+small{display:block;color:#666}
+</style>
+<link rel="stylesheet" href="/theme.css">
+<script src="/theme.js"></script><script src="/icons.js"></script><script src="/apk.js"></script>
+<link rel="stylesheet" href="/look.css"></head>
+<body>
+<p><a href="/home.html#menu" id="back"></a></p>
+<h2 id="title"></h2>
+<button id="emptyBtn" onclick="emptyBin()"></button>
+<div id="list"></div>
+<script>
+const LANG = localStorage.getItem("lang") === "en" ? "en" : "sw";
+const T = {
+  sw: {
+    back: "← Rudi",
+    empty: "Mwaga Recycle Bin",
+    restore: "Rudisha",
+    forever: "Futa kabisa",
+    none: "Recycle Bin ni tupu",
+    confirmEmpty: "Futa kabisa vitu vyote kwenye Recycle Bin? Haiwezi kurudishwa.",
+    confirmOne: "Futa kabisa: %s? Haiwezi kurudishwa.",
+    deleted: "Ilifutwa: ",
+    error: "Kosa: ",
+  },
+  en: {
+    back: "← Back",
+    empty: "Empty Recycle Bin",
+    restore: "Restore",
+    forever: "Delete forever",
+    none: "Recycle Bin is empty",
+    confirmEmpty: "Permanently delete everything in the Recycle Bin? This cannot be undone.",
+    confirmOne: "Permanently delete: %s? This cannot be undone.",
+    deleted: "Deleted: ",
+    error: "Error: ",
+  },
+}[LANG];
+const token = localStorage.getItem("token");
+const $ = (id) => document.getElementById(id);
+if (!token) location.href = "/";
+document.documentElement.lang = LANG;
+$("back").textContent = T.back;
+$("title").textContent = "Recycle Bin";
+$("emptyBtn").textContent = T.empty;
+
+function api(path, opts = {}) {
+  opts.headers = Object.assign({ Authorization: "Bearer " + token }, opts.headers || {});
+  return fetch("/api/v1" + path, opts);
+}
+async function load() {
+  const r = await api("/trash");
+  if (r.status === 401) {
+    localStorage.removeItem("token");
+    location.href = "/";
+    return;
+  }
+  const d = await r.json();
+  render(d.folders, d.files);
+}
+function row(kind, item) {
+  const div = document.createElement("div");
+  div.className = "row";
+  const s = document.createElement("span");
+  s.textContent = (kind === "folders" ? "📁 " : "📄 ") + item.name;
+  const small = document.createElement("small");
+  small.textContent = T.deleted + new Date(item.deleted_at).toLocaleString();
+  s.appendChild(small);
+  const rs = document.createElement("button");
+  rs.textContent = T.restore;
+  rs.onclick = () => act(kind, item.id, "POST", "/restore");
+  const del = document.createElement("button");
+  del.textContent = T.forever;
+  del.onclick = () => {
+    if (!confirm(T.confirmOne.replace("%s", () => item.name))) return;
+    act(kind, item.id, "DELETE", "/permanent");
+  };
+  div.append(s, rs, del);
+  return div;
+}
+async function act(kind, id, method, suffix) {
+  const r = await api("/" + kind + "/" + id + suffix, { method: method });
+  if (!r.ok) {
+    const d = await r.json();
+    alert(T.error + (d.error || r.status));
+    return;
+  }
+  load();
+}
+function render(folders, files) {
+  const list = $("list");
+  list.innerHTML = "";
+  folders.forEach((f) => list.appendChild(row("folders", f)));
+  files.forEach((f) => list.appendChild(row("files", f)));
+  if (!folders.length && !files.length) list.textContent = T.none;
+}
+async function emptyBin() {
+  if (!confirm(T.confirmEmpty)) return;
+  await api("/trash", { method: "DELETE" });
+  load();
+}
+load();
+</script>
+</body>
+</html>

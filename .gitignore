@@ -1,0 +1,8 @@
+node_modules/
+*.bak*
+*.jks
+*.keystore
+*.db
+*.sqlite
+uploads/
+.env

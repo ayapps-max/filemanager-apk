@@ -139,6 +139,15 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void rotate(final boolean land) {
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    setRequestedOrientation(land ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+                }
+            });
+        }
+
+        @JavascriptInterface
         public void toast(String m) {
             say(m);
         }
